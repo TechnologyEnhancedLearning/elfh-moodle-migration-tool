@@ -1,5 +1,5 @@
 ﻿@{
-    ViewData["Title"] = "Moodle Migration from elfh Hub";
+    ViewData["Title"] = "Moodle Migration from elfh Hub V2.0";
 }
 
 <style>
@@ -168,7 +168,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/7.0.5/signalr.min.js"></script>
 
-<h1 class="page-title">Moodle Migration from elfh Hub</h1>
+<h1 class="page-title">Moodle Migration from elfh Hub V2.0</h1>
 
 <form method="post"
       asp-action="Execute"
@@ -356,6 +356,7 @@
 <script>
 
     // Switch between Migration and Report operations
+
     function switchOperation(operation) {
 
         const migrationSection = document.getElementById("migrationSection");
@@ -369,51 +370,82 @@
         const migrationInfo = document.getElementById("migrationInfo");
         const reportInfo = document.getElementById("reportInfo");
 
+        // Help sections
+        const migrationHelp = document.getElementById("migrationHelp");
+        const reportHelp = document.getElementById("reportHelp");
+
         const executeButton = document.getElementById("executeButton");
 
+        // Update selected operation
         document.getElementById("operation").value = operation;
 
         if (operation === "Migration") {
 
+            // Show migration form
             migrationSection.style.display = "block";
             reportSection.style.display = "none";
 
+            // Moodle instance is required
             instanceDropdown.disabled = false;
             instanceDropdown.required = true;
 
+            // Update tab styling
             migrationTab.classList.add("active");
+            migrationTab.classList.remove("report-active");
+
+            reportTab.classList.remove("active");
             reportTab.classList.remove("report-active");
 
+            // Show migration information
             migrationInfo.style.display = "block";
             reportInfo.style.display = "none";
 
+            // Show migration help only
+            migrationHelp.style.display = "block";
+            reportHelp.style.display = "none";
+
+            // Update button styling
             executeButton.className = "btn btn-primary btn-execute";
 
+            // Update command placeholder
             document.getElementById("command").placeholder =
                 "e.g., -u -d id=1234";
 
         }
         else {
 
+            // Show report form
             migrationSection.style.display = "none";
             reportSection.style.display = "block";
 
-            // Destination instance is not required for reports
+            // Moodle instance is not required for reports
             instanceDropdown.required = false;
             instanceDropdown.disabled = true;
 
+            // Update tab styling
             migrationTab.classList.remove("active");
+            migrationTab.classList.remove("report-active");
+
+            reportTab.classList.remove("active");
             reportTab.classList.add("report-active");
 
+            // Show report information
             migrationInfo.style.display = "none";
             reportInfo.style.display = "block";
 
+            // Show report help only
+            migrationHelp.style.display = "none";
+            reportHelp.style.display = "block";
+
+            // Update button styling
             executeButton.className = "btn btn-success btn-execute";
 
+            // Update command placeholder
             document.getElementById("command").placeholder =
                 "e.g., -r -d buid=1234";
         }
     }
+
 
 
 
