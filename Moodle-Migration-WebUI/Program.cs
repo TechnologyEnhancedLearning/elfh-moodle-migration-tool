@@ -65,13 +65,14 @@ void ConfigureServices(ServiceCollection serviceCollection, IConfigurationRoot c
     builder.Services.AddTransient<IUserService, UserService>();
     builder.Services.AddTransient<ICourseService, CourseService>();
     builder.Services.AddTransient<ICategoryService, CategoryService>();
-    
+    builder.Services.AddTransient<IBulkuploadDownloadService,BulkuploadDownloadService>();
+
     // Register data repositories
     builder.Services.AddTransient<IUserRepository, UserRepository>();
     builder.Services.AddTransient<IUserGroupRepository, UserGroupRepository>();
     builder.Services.AddTransient<IComponentRepository, ComponentRepository>();
     builder.Services.AddTransient<ILoggingRepository, LoggingRepository>();
-
+    builder.Services.AddScoped<IBulkuploadDownloadRepository, BulkuploadDownloadRepository>();
 }
 
 builder.Services.AddTransient<ICommandProcessor, CommandProcessor>();
@@ -84,7 +85,6 @@ app.UseSession();
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Home/Error");
-    // The default HSTS value is 30 days. You may want to change this for production scenarios, see https://aka.ms/aspnetcore-hsts.
     app.UseHsts();
 }
 

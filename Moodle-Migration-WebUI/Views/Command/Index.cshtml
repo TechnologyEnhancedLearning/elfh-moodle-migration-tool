@@ -3,41 +3,134 @@
 }
 
 <style>
-    /* Basic styling to make the JSON look more readable */
-    pre {
-        font-family: "Courier New", Courier, monospace;
-        background-color: #f4f4f4;
-        padding: 10px;
-        border-radius: 5px;
-        overflow-x: auto;
+    .page-title {
+        font-size: 32px;
+        font-weight: 600;
+        color: #172b4d;
+        margin-bottom: 25px;
     }
 
-    #statusList {
-        color:black;
-        font-size:15px;
-        font-weight:500;
+    .operation-tabs {
+        display: flex;
+        gap: 0;
+        margin-bottom: 15px;
+    }
+
+    .operation-tab {
+        padding: 12px 22px;
+        border: 1px solid #ced8e5;
+        background: white;
+        color: #344563;
+        font-weight: 500;
+        cursor: pointer;
+        transition: 0.2s;
+    }
+
+        .operation-tab:first-child {
+            border-radius: 6px 0 0 6px;
+        }
+
+        .operation-tab:last-child {
+            border-radius: 0 6px 6px 0;
+        }
+
+        .operation-tab.active {
+            background-color: #0d6efd;
+            color: white;
+            border-color: #0d6efd;
+        }
+
+        .operation-tab.report-active {
+            background-color: #198754;
+            color: white;
+            border-color: #198754;
+        }
+
+    .operation-card {
+        background: #fff;
+        border: 1px solid #d6e0ed;
+        border-radius: 8px;
+        padding: 25px;
+        box-shadow: 0 2px 5px rgba(0,0,0,0.04);
+    }
+
+    .operation-heading {
+        font-size: 22px;
+        font-weight: 600;
+        color: #172b4d;
+        margin-bottom: 5px;
+    }
+
+    .operation-description {
+        color: #637b9e;
+        margin-bottom: 25px;
+    }
+
+    .form-label {
+        font-weight: 500;
+        color: #344563;
+    }
+
+    .form-control {
+        min-height: 40px;
+    }
+
+    .info-panel {
+        border-radius: 6px;
+        padding: 18px;
+        margin-top: 35px;
+        height: auto;
+    }
+
+    .migration-info {
+        background: #edf6ff;
+        border: 1px solid #b6dcff;
+        color: #24527a;
+    }
+
+    .report-info {
+        background: #edfaf5;
+        border: 1px solid #b6ead8;
+        color: #126c50;
+    }
+
+    .info-panel h5 {
+        font-weight: 600;
+        margin-bottom: 15px;
+    }
+
+    .info-panel ul {
+        padding-left: 22px;
+        margin-bottom: 0;
+    }
+
+    .info-panel li {
+        margin-bottom: 10px;
+    }
+
+    .btn-execute {
+        padding: 9px 22px;
+        font-weight: 500;
     }
 
     .status-container {
-        background-color: #cff4fc; /* Light blue outer */
-        border: 1px solid #b6effb; /* Light blue border */
+        background: #edf6ff;
+        border: 1px solid #b6dcff;
         border-radius: 8px;
         padding: 10px;
         margin-top: 10px;
         height: 500px;
         max-height: 500px;
-        overflow-y: auto;
+        /* overflow-y: auto; */
     }
 
     .status-inner {
-        background-color: #f1f1f1;
+        background-color: #edf6ff;
         border-radius: 6px;
         padding: 12px;
-        height: 470px;
-        max-height: 470px; /* or whatever height you need */
-        overflow-y: auto; /* enables vertical scrolling */
+        height: 400px;
+        overflow-y: auto;
     }
-
 
     #statusList {
         list-style-type: disc;
@@ -48,101 +141,417 @@
         color: black;
     }
 
+    #resultAlert {
+        background: #edf6ff;
+        border: 1px solid #b6dcff;
+    }
 
+        #statusList li {
+            margin-bottom: 5px;
+        }
 
+    @@media (max-width: 576px) {
+        .page-title {
+            font-size: 25px;
+        }
 
+        .operation-tab {
+            padding: 10px;
+            font-size: 13px;
+        }
+
+        .operation-card {
+            padding: 15px;
+        }
+    }
 </style>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/7.0.5/signalr.min.js"></script>
+
+<h1 class="page-title">Moodle Migration from elfh Hub</h1>
+
+<form method="post"
+      asp-action="Execute"
+      asp-controller="Command"
+      id="commandForm">
+
+    <input type="hidden" id="operation" name="operation" value="@(ViewBag.Operation ?? "Migration")" />
+
+    <!-- Operation selection -->
+    <div class="mb-3">
+        <label class="form-label">Select Operation</label>
+
+        <div class="operation-tabs">
+            <button type="button"
+                    id="migrationTab"
+                    class="operation-tab active"
+                    onclick="switchOperation('Migration')">
+                ⇄ &nbsp; Moodle Migration
+            </button>
+
+            <button type="button"
+                    id="reportTab"
+                    class="operation-tab"
+                    onclick="switchOperation('Report')">
+                ▤ &nbsp; Generate Bulk Upload Report
+            </button>
+        </div>
+    </div>
+
+    <div class="operation-card">
+
+        <div class="row">
+
+            <!-- Main form section -->
+            <div class="col-md-7">
+
+                <!-- Migration section -->
+                <div id="migrationSection">
+
+                    <h4 class="operation-heading">Moodle Migration</h4>
+
+                    <p class="operation-description">
+                        Migrate data from elfh Hub to a selected Moodle instance.
+                    </p>
+
+                    <div class="mb-3">
+                        <label class="form-label">
+                            Select Destination Moodle Instance
+                            <span class="text-danger">*</span>
+                        </label>
+
+                        <select class="form-control"
+                                id="instanceId"
+                                name="instanceId"
+                                required>
+
+                            <option value="">-- Select --</option>
+
+                            @foreach (var item in ViewBag.Instances)
+                            {
+                                <option value="@item.Id">
+                                    @item.Name
+                                </option>
+                            }
+                        </select>
+                    </div>
+
+                </div>
+
+                <!-- Report section -->
+                <div id="reportSection" style="display:none;">
+
+                    <h4 class="operation-heading">
+                        Generate Bulk Upload Report
+                    </h4>
+
+                    <p class="operation-description">
+                        Generate a bulk upload report directly from the elfh database.
+                    </p>
+
+                    <div class="report-info mb-3">
+                        <h5>Source Database: elfh Hub</h5>
+
+                        <p class="mb-0">
+                            The report will be generated directly from the
+                            elfh database. No destination Moodle instance is required.
+                        </p>
+                    </div>
+
+                </div>
+
+                <!-- Command input (shared) -->
+                <div class="mb-3">
+
+                    <label for="command" class="form-label">
+                        Enter Command <span class="text-danger">*</span>
+                    </label>
+
+                    <input type="text"
+                           class="form-control"
+                           id="command"
+                           name="command"
+                           placeholder="e.g., -u -d id=1234"
+                           required />
+
+                </div>
+
+                <!-- Execute button -->
+                <button type="submit"
+                        id="executeButton"
+                        class="btn btn-primary btn-execute">
+                    ▶ &nbsp; Execute
+                </button>
+
+                <!-- Live status -->
+                <div class="status-container" id="statusContainer" style="display:none;">
+
+                    <h5>Execution Status</h5>
+
+                    <div class="status-inner" id="statusInner">
+                        <ul id="statusList"></ul>
+                    </div>
+
+                </div>
+
+                <!-- Execution result -->
+                @if (ViewBag.Result != null)
+                {
+                    <div id="resultAlert"
+                         class="alert alert-info mt-3"
+                         style="max-height:600px; overflow-y:auto;">
+
+                        <pre>@ViewBag.Result</pre>
+
+                    </div>
+                }
+
+            </div>
+
+            <!-- Information panel -->
+            <div class="col-md-5">
+
+                <div id="migrationInfo" class="info-panel migration-info">
+
+                    <h5>ⓘ &nbsp; About Moodle Migration</h5>
+
+                    <ul>
+                        <li>Source database: elfh Hub</li>
+                        <li>Destination: Selected Moodle instance</li>
+                        <li>Provide the command with required parameters.</li>
+                        <li>The migration process will run and results will be displayed below.</li>
+                    </ul>
+
+                </div>
+
+                <div id="reportInfo"
+                     class="info-panel report-info"
+                     style="display:none;">
+
+                    <h5>▤ &nbsp; About Bulk Upload Report</h5>
+
+                    <ul>
+                        <li>Source database: elfh Hub</li>
+                        <li>No destination Moodle instance required.</li>
+                        <li>The report will be generated directly from elfh.</li>
+                        <li>The generated report will be available for download as a CSV file.</li>
+                    </ul>
+
+                </div>
+
+                <div class="mt-3" style="color: #055160;background-color: #edf6ff;1px solid #b6dcff; background:#edf6ff">
+                    @Html.Partial("_HelpPartial")
+                </div>
+
+            </div>
+
+        </div>
+
+    </div>
+
+  
+
+</form>
+
 <script>
+
+    // Switch between Migration and Report operations
+    function switchOperation(operation) {
+
+        const migrationSection = document.getElementById("migrationSection");
+        const reportSection = document.getElementById("reportSection");
+
+        const instanceDropdown = document.getElementById("instanceId");
+
+        const migrationTab = document.getElementById("migrationTab");
+        const reportTab = document.getElementById("reportTab");
+
+        const migrationInfo = document.getElementById("migrationInfo");
+        const reportInfo = document.getElementById("reportInfo");
+
+        const executeButton = document.getElementById("executeButton");
+
+        document.getElementById("operation").value = operation;
+
+        if (operation === "Migration") {
+
+            migrationSection.style.display = "block";
+            reportSection.style.display = "none";
+
+            instanceDropdown.disabled = false;
+            instanceDropdown.required = true;
+
+            migrationTab.classList.add("active");
+            reportTab.classList.remove("report-active");
+
+            migrationInfo.style.display = "block";
+            reportInfo.style.display = "none";
+
+            executeButton.className = "btn btn-primary btn-execute";
+
+            document.getElementById("command").placeholder =
+                "e.g., -u -d id=1234";
+
+        }
+        else {
+
+            migrationSection.style.display = "none";
+            reportSection.style.display = "block";
+
+            // Destination instance is not required for reports
+            instanceDropdown.required = false;
+            instanceDropdown.disabled = true;
+
+            migrationTab.classList.remove("active");
+            reportTab.classList.add("report-active");
+
+            migrationInfo.style.display = "none";
+            reportInfo.style.display = "block";
+
+            executeButton.className = "btn btn-success btn-execute";
+
+            document.getElementById("command").placeholder =
+                "e.g., -r -d buid=1234";
+        }
+    }
+
+
+
+document.getElementById("commandForm").addEventListener("submit", async function (event) {
+
+    const operation = document.getElementById("operation").value;
+
+    // Clear previous execution messages
+    document.getElementById("statusList").innerHTML = "";
+
+    document.getElementById("statusInner").scrollTop = 0;
+
+    // Hide previous result
+    const alertBox = document.getElementById("resultAlert");
+
+    if (alertBox) {
+        alertBox.style.display = "none";
+    }
+
+    // Migration: Continue with normal form submission
+    if (operation !== "Report") {
+        return;
+    }
+
+    // Report: Handle download without refreshing the page
+    event.preventDefault();
+
+    const form = this;
+    const commandInput = document.getElementById("command");
+    const executeButton = document.getElementById("executeButton");
+
+    executeButton.disabled = true;
+    executeButton.textContent = "Generating report...";
+
+    try {
+
+        const response = await fetch(form.action, {
+            method: "POST",
+            body: new FormData(form)
+        });
+
+        // Check HTTP response
+        if (!response.ok) {
+            const errorMessage = await response.text();
+            throw new Error(errorMessage);
+        }
+
+        // Verify that the response is actually a CSV
+        const contentType = response.headers.get("Content-Type") || "";
+
+        if (!contentType.toLowerCase().includes("text/csv")) {
+            throw new Error(
+                "The server did not return a CSV file. Please check the report command."
+            );
+        }
+
+        // Get generated CSV
+        const blob = await response.blob();
+
+        // Extract filename from response headers
+        const disposition = response.headers.get("Content-Disposition");
+
+        let fileName = "BulkUploadReport.csv";
+
+        if (disposition) {
+            const match = disposition.match(/filename="?([^";]+)"?/i);
+
+            if (match) {
+                fileName = match[1];
+            }
+        }
+
+        // Trigger browser download
+        const url = window.URL.createObjectURL(blob);
+
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = fileName;
+
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+
+        window.URL.revokeObjectURL(url);
+
+        // Clear command only after successful download
+        commandInput.value = "";
+
+    }
+    catch (error) {
+
+        alert("Report download failed: " + error.message);
+
+    }
+    finally {
+
+        executeButton.disabled = false;
+        executeButton.innerHTML = "▶ &nbsp; Execute";
+
+    }
+
+});
+
+
+
+    // SignalR connection for live execution status
     const connection = new signalR.HubConnectionBuilder()
         .withUrl("/statushub")
         .build();
 
+
     connection.on("ReceiveStatus", function (message) {
+
         const statusList = document.getElementById("statusList");
         const statusContainer = document.getElementById("statusContainer");
+        const statusInner = document.getElementById("statusInner");
 
-        // Show container if hidden
-        if (statusContainer.style.display === "none") {
-            statusContainer.style.display = "block";
-        }
+        statusContainer.style.display = "block";
 
-        // Append message
         const li = document.createElement("li");
         li.textContent = message;
+
         statusList.appendChild(li);
 
-        // Auto-scroll
-        const statusInner = document.querySelector('.status-inner');
+        // Auto-scroll to latest message
         statusInner.scrollTop = statusInner.scrollHeight;
     });
 
-    connection.start().catch(err => console.error(err.toString()));
 
-    function executeCommand() {
-        fetch('/Command/ExecuteCommand', { method: 'POST' });
-    }
-    function hideResult() {
-        var alertBox = document.getElementById("resultAlert");
-        if (alertBox) {
-            alertBox.style.display = "none";
-        }
-    }
+    // Start SignalR only once
+    connection.start()
+        .catch(err => console.error(err.toString()));
+    document.addEventListener("DOMContentLoaded", function () {
 
-    connection.start().catch(function (err) {
-        return console.error(err.toString());
+        const selectedOperation =
+            document.getElementById("operation").value;
+
+        switchOperation(selectedOperation);
+
     });
 </script>
-<h1>Moodle Migration from elfh Hub</h1>
-
-<form method="post" asp-action="Execute" asp-controller="Command">
-    <div class="row">
-        <div class="form-group col-md-9 col-sm-9">
-            <div class="mb-3">
-                <label>Select Moodle Instance:</label>
-
-                <select class="form-control"
-                        name="instanceId"
-                        required>
-
-                    <option value="">
-                        -- Select --
-                    </option>
-
-                    @foreach (var item in ViewBag.Instances)
-                    {
-                        <option value="@item.Id">
-                            @item.Name
-                        </option>
-                    }
-                </select>
-            </div>
-            <label for="command">Enter Command:</label>
-            <input type="text" class="form-control" id="command" name="command" placeholder="e.g., -h or -u -d" required />
-
-            <div style="display: flex; align-items: center; gap: 10px; margin-top: 10px;">
-                <button type="submit" class="btn btn-primary" onclick="hideResult()">Execute</button>
-                @* <h5 style="margin: 0;">Status: <span id="statusLabel" style="color:green; font-size:22px;">Idle</span></h5> *@
-            </div>
-
-            <br />
-            <div class="status-container" id="statusContainer" style="display: none;">
-                <div class="status-inner" id="statusInner">
-                    <ul id="statusList"></ul>
-                </div>
-            </div>
-            @if (ViewBag.Result != null)
-            {
-                <div id="resultAlert" class="alert alert-info mt-3" style="max-height: 600px; overflow-y: auto;">
-                    <pre>@ViewBag.Result</pre>
-                </div>
-            }
-
-        </div>
-
-        <div class="alert alert-info mt-3 col-md-3 col-sm-3">
-            @Html.Partial("_HelpPartial")
-        </div>
-    </div>
-</form>
-

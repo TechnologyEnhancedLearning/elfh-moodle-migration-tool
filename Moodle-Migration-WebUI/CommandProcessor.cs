@@ -1,6 +1,7 @@
 ﻿using System.Threading.Tasks;
 using Moodle_Migration.Interfaces;
 using Moodle_Migration.Services;
+using Moodle_Migration_WebUI.Interfaces;
 
 namespace Moodle_Migration_WebUI
 {
@@ -9,12 +10,13 @@ namespace Moodle_Migration_WebUI
         private readonly IUserService userService;
         private readonly ICourseService courseService;
         private readonly ICategoryService categoryService;
-
-        public CommandProcessor(IUserService userService, ICourseService courseService, ICategoryService categoryService)
+        private readonly IBulkuploadDownloadService bulkuploadDownloadService;
+        public CommandProcessor(IUserService userService, ICourseService courseService, ICategoryService categoryService,IBulkuploadDownloadService bulkuploadDownloadService)
         {
             this.userService = userService;
             this.courseService = courseService;
             this.categoryService = categoryService;
+            this.bulkuploadDownloadService = bulkuploadDownloadService;
         }
 
         public async Task<string> ProcessCommand(string[] args,int instanceId)
@@ -42,6 +44,10 @@ namespace Moodle_Migration_WebUI
                 case "-ct":
                 case "--category":
                     result = await categoryService.ProcessCategory(args, instanceId);
+                    break;
+                case "-r":
+                case "--report":
+                    result = await bulkuploadDownloadService.ProcessBulkuploadReport(args);
                     break;
                 default:
                     Console.WriteLine("No operation specified!");
