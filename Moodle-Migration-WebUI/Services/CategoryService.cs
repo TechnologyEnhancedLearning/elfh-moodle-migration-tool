@@ -7,11 +7,13 @@ using Moodle_Migration_WebUI.Interfaces;
 using Moodle_Migration_WebUI.Models;
 using Newtonsoft.Json.Linq;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using System.Text;
 using static System.Formats.Asn1.AsnWriter;
 
 namespace Moodle_Migration.Services
 {
-    
+
     public class CategoryService : ICategoryService
     {
         private readonly IHttpService httpService;
@@ -32,6 +34,90 @@ namespace Moodle_Migration.Services
         }
 
         private readonly IHubContext<StatusHub> _hubContext;
+        private sealed class FailedCourse
+        {
+            public int ComponentId { get; set; }
+            public string CourseName { get; set; } = string.Empty;
+            public string ErrorMessage { get; set; } = string.Empty;
+        }
+
+        private async Task<string> CreateCategoryStructure(string[] parameters, int instanceId)
+        {
+            var failedCourses = new List<FailedCourse>();
+
+            string result = await CreateCategoryStructure(parameters, instanceId, failedCourses);
+
+            if (failedCourses.Count > 0)
+            {
+                string summary = BuildFailedCourseSummary(failedCourses);
+                result += summary;
+
+                var currentUser = _httpContextAccessor.HttpContext?.User?.Identity?.Name;
+                if (!string.IsNullOrWhiteSpace(currentUser))
+                {
+                    await hubContext.Clients.User(currentUser).SendAsync("ReceiveStatus", summary);
+                }
+            }
+            else
+            {
+                result += "\n\nMigration completed. No courses failed during course creation.";
+            }
+
+            return result;
+        }
+
+        private string BuildFailedCourseSummary(List<FailedCourse> failedCourses)
+        {
+            var summary = new StringBuilder();
+            summary.AppendLine();
+            summary.AppendLine();
+            summary.AppendLine("========== FAILED COURSES ==========");
+            summary.AppendLine($"Total failed courses: {failedCourses.Count}");
+
+            foreach (var failedCourse in failedCourses)
+            {
+                summary.AppendLine();
+                summary.AppendLine($"Course: {failedCourse.CourseName}");
+                summary.AppendLine($"Component ID: {failedCourse.ComponentId}");
+                summary.AppendLine($"Reason: {failedCourse.ErrorMessage}");
+            }
+
+            summary.AppendLine("====================================");
+            return summary.ToString();
+        }
+
+        private string GetMoodleErrorMessage(string response)
+        {
+            if (string.IsNullOrWhiteSpace(response))
+            {
+                return "Moodle did not return an error message.";
+            }
+
+            try
+            {
+                using var document = JsonDocument.Parse(response);
+                var root = document.RootElement;
+
+                if (root.ValueKind == JsonValueKind.Object)
+                {
+                    string errorCode = root.TryGetProperty("errorcode", out var codeElement)
+                        ? codeElement.GetString() ?? "Moodle error"
+                        : "Moodle error";
+
+                    string message = root.TryGetProperty("message", out var messageElement)
+                        ? messageElement.GetString() ?? response
+                        : response;
+
+                    return $"{errorCode}: {message}";
+                }
+            }
+            catch (JsonException)
+            {
+            }
+
+            return response;
+        }
+
         public async Task<string> ProcessCategory(string[] args, int instanceId)
         {
             string result = string.Empty;
@@ -52,7 +138,7 @@ namespace Moodle_Migration.Services
                         break;
                     case "-c":
                     case "--create":
-                        result = await CreateCategoryStructure(parameters,instanceId);
+                        result = await CreateCategoryStructure(parameters, instanceId);
                         break;
                     default:
                         result = "Invalid category option!";
@@ -87,7 +173,7 @@ namespace Moodle_Migration.Services
             return await httpService.Get(url, instanceId);
         }
 
-        private async Task<string> CreateCategoryStructure(string[] parameters, int instanceId)
+        private async Task<string> CreateCategoryStructure(string[] parameters, int instanceId, List<FailedCourse> failedCourses)
         {
             string result = string.Empty;
 
@@ -96,7 +182,7 @@ namespace Moodle_Migration.Services
                 return "No category data specified!";
             }
             if (parameters.Length > 1)
-            {               
+            {
                 return "A single parameter in the format 'parameter=value' is required. (The 'parameter' can be 'id') \n";
             }
             if (!parameters[0].Contains("="))
@@ -134,7 +220,7 @@ namespace Moodle_Migration.Services
                             var categoryResult = await CreateMoodleCategory(elfhComponent, instanceId);
                             elfhComponent.MoodleCategoryId = categoryResult.resultValue;
                             result += $"Category '{elfhComponent.ComponentName}' - {categoryResult.result}";
-                            result += await CreateCategoryChildren(elfhComponent, elfhChildComponents, instanceId);
+                            result += await CreateCategoryChildren(elfhComponent, elfhChildComponents, instanceId, failedCourses);
                             return result;
                         }
                         int catId = category["id"].Value<int>();
@@ -172,11 +258,11 @@ namespace Moodle_Migration.Services
                                 )
                                 .ToList();
                         // Continue processing ONLY remaining items
-                        result += await CreateCategoryChildren(elfhComponent, remainingComponents, instanceId);
+                        result += await CreateCategoryChildren(elfhComponent, remainingComponents, instanceId, failedCourses);
                         break;
 
                     }
-                    
+
 
                 case "idweb":
                     {
@@ -205,7 +291,7 @@ namespace Moodle_Migration.Services
                         result += "\n" + $"The child elfh components will be created and added  to the '{elfhComponent.ComponentName}' category";
 
                         List<ElfhComponent> elfhChildComponentsWeb = await componentRepository.GetChildComponentsAsync(elfhComponent.ComponentId);
-                        result += await CreateCategoryChildren(elfhComponent, elfhChildComponentsWeb, instanceId);
+                        result += await CreateCategoryChildren(elfhComponent, elfhChildComponentsWeb, instanceId, failedCourses);
 
                         break;
                     }
@@ -216,7 +302,7 @@ namespace Moodle_Migration.Services
             return result;
         }
 
-        private async Task<(string result, int resultValue)> CreateMoodleCategory(ElfhComponent? elfhComponent,int instanceId)
+        private async Task<(string result, int resultValue)> CreateMoodleCategory(ElfhComponent? elfhComponent, int instanceId)
         {
             var currentUser = _httpContextAccessor.HttpContext?.User?.Identity?.Name;
             if (elfhComponent == null)
@@ -236,14 +322,14 @@ namespace Moodle_Migration.Services
                 };
 
                 Console.WriteLine($"Creating category '{elfhComponent.ComponentName}'");
-                await hubContext.Clients.User(currentUser).SendAsync("ReceiveStatus", "Creating category '"+ elfhComponent.ComponentName+"'");
+                await hubContext.Clients.User(currentUser).SendAsync("ReceiveStatus", "Creating category '" + elfhComponent.ComponentName + "'");
                 string url = "&wsfunction=core_course_create_categories";
 
                 return await httpService.Post(url, parameters, instanceId);
             }
         }
 
-        private async Task<(string result, int resultValue)> CreateMoodleFolder(ElfhComponent? elfhComponent,int instanceId)
+        private async Task<(string result, int resultValue)> CreateMoodleFolder(ElfhComponent? elfhComponent, int instanceId)
         {
             if (elfhComponent == null)
             {
@@ -253,7 +339,7 @@ namespace Moodle_Migration.Services
             {
                 Dictionary<string, string> parameters = new Dictionary<string, string>
                     {
-                   
+
                     { "parentcategoryid", elfhComponent.MoodleParentCategoryId.ToString() },
                      { "name", elfhComponent.ComponentName },
                     { "idnumber", "" },
@@ -269,25 +355,67 @@ namespace Moodle_Migration.Services
             }
         }
 
+        private List<ElfhComponent> GetMoodleChildren(int parentId, List<ElfhComponent> allComponents)
+        {
+            var childrenByParent = allComponents
+                .ToLookup(c => c.ParentComponentId);
 
-        private async Task<string> CreateCategoryChildren(ElfhComponent elfhComponent, List<ElfhComponent> elfhChildComponents,int instanceId)
+            var result = new List<ElfhComponent>();
+
+            // Prevent infinite recursion if the source hierarchy contains a cycle.
+            var visitedFolders = new HashSet<int>();
+
+            void AddChildren(int currentParentId)
+            {
+                var children = childrenByParent[currentParentId]
+                    .OrderBy(c => c.Position)
+                    .ThenBy(c => c.ComponentId);
+
+                foreach (var child in children)
+                {
+                    if (child.ComponentTypeId == (int)ComponentTypeEnum.Folder)
+                    {
+                        // Do not create a Moodle category for a folder.
+                        // Instead, process its children under the current Moodle category.
+                        if (visitedFolders.Add(child.ComponentId))
+                        {
+                            AddChildren(child.ComponentId);
+                        }
+
+                        continue;
+                    }
+
+                    result.Add(child);
+                }
+            }
+
+            AddChildren(parentId);
+
+            return result;
+        }
+
+        private async Task<string> CreateCategoryChildren(ElfhComponent elfhComponent, List<ElfhComponent> elfhChildComponents,int instanceId, List<FailedCourse> failedCourses)
         {
             string result = string.Empty;
             var currentUser = _httpContextAccessor.HttpContext?.User?.Identity?.Name;
             var parentId = elfhComponent.ComponentId;
 
-            var folderIds = elfhChildComponents.Where(c => c.ParentComponentId == parentId && c.ComponentTypeId == (int)ComponentTypeEnum.Folder).Select(c => c.ComponentId).ToHashSet();
-
-            List<ElfhComponent> children = elfhChildComponents.Where(c =>(c.ParentComponentId == parentId && c.ComponentTypeId != (int)ComponentTypeEnum.Folder)|| folderIds.Contains(c.ParentComponentId))
-                .OrderBy(c => c.Position).ThenBy(c => c.ComponentId).ToList();
+            // Retrieve children while ignoring folders.
+            // Children inside nested folders are also included.
+            List<ElfhComponent> children = GetMoodleChildren(parentId, elfhChildComponents);
 
             if (children.Count > 0)
             {
                 Console.WriteLine($"Processing {children.Count}  child objects for '{elfhComponent.ComponentName}'");
-                await hubContext.Clients.User(currentUser).SendAsync("ReceiveStatus", "Processing "+ children.Count+ " child objects for '"+ elfhComponent.ComponentName+"'");
+
+                if (!string.IsNullOrWhiteSpace(currentUser))
+                {
+                    await hubContext.Clients.User(currentUser).SendAsync("ReceiveStatus", $"Processing {children.Count} child objects for '{elfhComponent.ComponentName}'");
+                }
             }
             foreach (var elfhChildComponent in children)
             {
+                // Inherit the current Moodle category and course IDs.
                 elfhChildComponent.MoodleParentCategoryId = elfhComponent.MoodleCategoryId;
                 elfhChildComponent.MoodleCourseId = elfhComponent.MoodleCourseId;
                 elfhChildComponent.DestinationCourseCategoriesId = elfhComponent.MoodleCategoryId == 0 ? elfhComponent.MoodleParentCategoryId : elfhComponent.MoodleCategoryId;
@@ -298,34 +426,87 @@ namespace Moodle_Migration.Services
                         result += "\n" + $"Clinical group  '{elfhComponent.ComponentName}' ";
                         break;
                     case ComponentTypeEnum.Programme:
-                    case ComponentTypeEnum.Folder:
-                        if(elfhChildComponent.MoodleParentCategoryId>0)
+
+                        result += "\n" + $"Creating {children.Count} child categories for '{elfhComponent.ComponentName}'";
+                        var categoryResult = await CreateMoodleCategory(elfhChildComponent, instanceId);
+                        elfhChildComponent.MoodleCategoryId = categoryResult.resultValue;
+                        result += categoryResult.result;
+                        if (categoryResult.resultValue <= 0)
                         {
-                            result += "\n" + $"Creating {children.Count} child categories for '{elfhComponent.ComponentName}'";
-                            var categoryResult = await CreateMoodleCategory(elfhChildComponent, instanceId);
-                            elfhChildComponent.MoodleCategoryId = categoryResult.resultValue;
-                            result += categoryResult.result;
-                            elfhChildComponent.DestinationCourseCategoriesId = categoryResult.resultValue;
-                            await CreateCategoryChildren(elfhChildComponent, elfhChildComponents, instanceId);
+                            result += "\nProgramme category creation failed. Skipping its children.";
+                            break;
                         }
-                        
+                        elfhChildComponent.DestinationCourseCategoriesId = categoryResult.resultValue;
+                        await CreateCategoryChildren(elfhChildComponent, elfhChildComponents, instanceId, failedCourses);
+                        break;
+                    case ComponentTypeEnum.Folder:
+                        // Folders are filtered out by GetMoodleChildren().
+                        // No Moodle category should be created for them.
+
                         break;
                     case ComponentTypeEnum.Application:
                         result += "\n" + $"Application '{elfhChildComponent.ComponentName}'";
                         break;
                     case ComponentTypeEnum.Course:
-                        result += "\n" + $"Course '{elfhChildComponent.ComponentName}' - ";
-                        var course = await CreateCourse(elfhChildComponent, instanceId);
+
+                        result += "\n" +
+                            $"Course '{elfhChildComponent.ComponentName}' - ";
+
+                        var course = await CreateCourse(
+                            elfhChildComponent,
+                            instanceId);
+
                         elfhChildComponent.MoodleCourseId = course.resultValue;
+                        if (course.resultValue <= 0)
+                        {
+                            failedCourses.Add(new FailedCourse
+                            {
+                                ComponentId = elfhChildComponent.ComponentId,
+                                CourseName = elfhChildComponent.ComponentName,
+                                ErrorMessage = GetMoodleErrorMessage(course.result)
+                            });
+
+                            if (!string.IsNullOrWhiteSpace(currentUser))
+                            {
+                                await hubContext.Clients.User(currentUser).SendAsync(
+                                    "ReceiveStatus",
+                                    $"WARNING: Skipping course '{elfhChildComponent.ComponentName}'. " +
+                                    "Course creation failed; its child sessions will not be processed.");
+                            }
+
+                            break;
+                        }
                         result += course.result;
-                        await CreateCategoryChildren(elfhChildComponent, elfhChildComponents, instanceId);
+                        await CreateCategoryChildren(elfhChildComponent, elfhChildComponents, instanceId, failedCourses);
                         break;
                     case ComponentTypeEnum.LearningPath:
                         result += "\n" + $"Learning Path '{elfhChildComponent.ComponentName}' - ";
                         var learningpath = await CreateCourse(elfhChildComponent, instanceId);
                         elfhChildComponent.MoodleCourseId = learningpath.resultValue;
+
+                        if (learningpath.resultValue <= 0)
+                        {
+                            failedCourses.Add(new FailedCourse
+                            {
+                                ComponentId = elfhChildComponent.ComponentId,
+                                CourseName = elfhChildComponent.ComponentName,
+                                ErrorMessage = GetMoodleErrorMessage(learningpath.result)
+                            });
+
+                            if (!string.IsNullOrWhiteSpace(currentUser))
+                            {
+                                await hubContext.Clients.User(currentUser).SendAsync(
+                                    "ReceiveStatus",
+                                    $"WARNING: Skipping learning path '{elfhChildComponent.ComponentName}'. " +
+                                    "Course creation failed; its child sessions will not be processed.");
+                            }
+
+                            break;
+                        }
                         result += learningpath.result;
-                        await CreateCategoryChildren(elfhChildComponent, elfhChildComponents, instanceId);
+
+                        await CreateCategoryChildren(elfhChildComponent, elfhChildComponents, instanceId, failedCourses);
+
                         break;
                     case ComponentTypeEnum.Session:
                         result += "\n" + $"Creating Session '{elfhChildComponent.ComponentName}'";
@@ -336,7 +517,7 @@ namespace Moodle_Migration.Services
                         elfhChildComponent.DestinationCourseId = elfhChildComponent.MoodleCourseId;
                         var loggingData = SetLoggingData(elfhChildComponent, instanceId);
                         await loggingRepository.InsertLog(loggingData);
-                        await CreateCategoryChildren(elfhChildComponent, elfhChildComponents, instanceId);
+                        await CreateCategoryChildren(elfhChildComponent, elfhChildComponents, instanceId, failedCourses);
                         break;
                     default:
                         break;
